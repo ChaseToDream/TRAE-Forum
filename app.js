@@ -108,6 +108,21 @@
     return /^https?:\/\//i.test(u) ? u : '';
   }
 
+  // 仅放行 #hex 形式的分类色，避免 config.json 被篡改后经 inline style 注入 CSS
+  function safeColor(c) {
+    return /^#(?:[0-9a-f]{3,8})$/i.test(String(c || '')) ? c : '';
+  }
+
+  // 系统"减少动态效果"偏好：JS 侧的平滑滚动需单独判断（不受 CSS 媒体查询约束）
+  function prefersReducedMotion() {
+    return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  }
+
+  function smoothScrollTo(opts) {
+    if (prefersReducedMotion()) opts.behavior = 'auto';
+    window.scrollTo(opts);
+  }
+
   function esc(s) {
     if (!s) return '';
     return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
@@ -195,6 +210,11 @@
     document.documentElement.setAttribute('data-theme', theme);
     var btn = document.getElementById('theme-toggle');
     if (btn) btn.innerHTML = theme === 'dark' ? ICONS.sun : ICONS.moon;
+    // 浏览器 UI 底色跟随主题
+    var meta = document.getElementById('meta-theme-color');
+    if (meta) meta.setAttribute('content', theme === 'dark' ? '#14171C' : '#FFFFFF');
+    // 已打开的统计面板需按新主题重绘（图表配色来自 CSS 令牌）
+    if (state.showStats && window.Chart) drawCharts();
     savePrefs();
     saveToURL();
   }
@@ -265,6 +285,34 @@
   }
 
   // ──────────────────────────────────────────
+  // 键盘焦点保持：innerHTML 整段重建会丢失焦点，
+  // 记录当前聚焦元素的 data 标识，重建后按标识找回
+  // ──────────────────────────────────────────
+  function captureFocus() {
+    var el = document.activeElement;
+    if (!el || !el.classList) return null;
+    if (el.classList.contains('cat-tab')) return { kind: 'cat', value: el.dataset.cat };
+    if (el.classList.contains('tag-chip')) return { kind: 'tag', value: el.dataset.tag };
+    if (el.classList.contains('tag-toggle')) return { kind: 'tagToggle' };
+    if (el.classList.contains('cal-day-has-posts')) return { kind: 'date', value: el.dataset.date };
+    return null;
+  }
+
+  function restoreFocus(saved) {
+    if (!saved) return;
+    var list, key;
+    if (saved.kind === 'cat') { list = document.querySelectorAll('.cat-tab'); key = 'cat'; }
+    else if (saved.kind === 'tag') { list = document.querySelectorAll('.tag-chip'); key = 'tag'; }
+    else if (saved.kind === 'date') { list = document.querySelectorAll('.cal-day-has-posts'); key = 'date'; }
+    else if (saved.kind === 'tagToggle') { list = document.querySelectorAll('.tag-toggle'); }
+    else return;
+    // 用 dataset 逐一比对而非拼选择器，规避分类名/标签名含引号或空格时的转义问题
+    for (var i = 0; i < list.length; i++) {
+      if (!key || list[i].dataset[key] === saved.value) { list[i].focus(); return; }
+    }
+  }
+
+  // ──────────────────────────────────────────
   // 渲染头部
   // ──────────────────────────────────────────
   function renderHeader(data) {
@@ -314,14 +362,14 @@
       ? state.allPosts.filter(function(p) { return matchSearch(p, state.searchQuery); })
       : state.allPosts;
 
-    var h = '<button class="cat-tab' + (state.activeCategory === 'all' ? ' active' : '') + '" data-cat="all" aria-pressed="' + (state.activeCategory === 'all') + '"><span class="dot" style="background:linear-gradient(135deg,var(--accent),var(--teal))"></span>全部 <span class="cnt">' + filtered.length + '</span></button>';
+    var h = '<button class="cat-tab' + (state.activeCategory === 'all' ? ' active' : '') + '" data-cat="all" aria-pressed="' + (state.activeCategory === 'all') + '"><span class="cat-dot"></span>全部 <span class="cnt">' + filtered.length + '</span></button>';
 
     // "我的收藏"虚拟分类：仅在存在收藏时显示，计数基于当前搜索命中的收藏帖
     if (state.favorites.size > 0) {
       var favCount = 0;
       filtered.forEach(function(p) { if (state.favorites.has(p.id)) favCount++; });
       var favActive = state.activeCategory === FAV_CAT;
-      h += '<button class="cat-tab fav-tab' + (favActive ? ' active' : '') + '" data-cat="' + FAV_CAT + '" aria-pressed="' + favActive + '" title="查看本地收藏的帖子"><span class="dot" style="background:var(--amber)"></span>⭐ 收藏 <span class="cnt">' + favCount + '</span></button>';
+      h += '<button class="cat-tab fav-tab' + (favActive ? ' active' : '') + '" data-cat="' + FAV_CAT + '" aria-pressed="' + favActive + '" title="查看本地收藏的帖子"><span class="cat-dot" style="--cat:var(--warn)"></span>⭐ 收藏 <span class="cnt">' + favCount + '</span></button>';
     }
 
     var grouped = {};
@@ -329,7 +377,7 @@
     var sorted = Object.entries(grouped).sort(function(a,b){return b[1]-a[1];});
     sorted.forEach(function(e) {
       var c = cc(e[0]);
-      h += '<button class="cat-tab' + (state.activeCategory === e[0] ? ' active' : '') + '" data-cat="' + esc(e[0]) + '" aria-pressed="' + (state.activeCategory === e[0]) + '"><span class="dot" style="background:' + c.color + '"></span>' + esc(e[0]) + ' <span class="cnt">' + e[1] + '</span></button>';
+      h += '<button class="cat-tab' + (state.activeCategory === e[0] ? ' active' : '') + '" data-cat="' + esc(e[0]) + '" aria-pressed="' + (state.activeCategory === e[0]) + '"><span class="cat-dot" style="--cat:' + safeColor(c.color) + '"></span>' + esc(e[0]) + ' <span class="cnt">' + e[1] + '</span></button>';
     });
     list.innerHTML = h;
 
@@ -373,7 +421,7 @@
   function scrollCats(dir) {
     var list = document.getElementById('cat-list');
     if (!list) return;
-    list.scrollBy({ left: dir * 240, behavior: 'smooth' });
+    list.scrollBy({ left: dir * 240, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
   }
 
   // ──────────────────────────────────────────
@@ -407,7 +455,7 @@
       return;
     }
 
-    var h = '<span class="tag-bar-label">🏷 标签</span>';
+    var h = '<span class="tag-bar-label">标签</span>';
 
     // 默认折叠：仅显示前 N 个标签，已选中的标签始终保留，其余收进"展开全部"
     var TAG_PREVIEW = 10;
@@ -461,32 +509,35 @@
   // 帖子卡片模板
   // ──────────────────────────────────────────
   function buildItem(p) {
-    var c = cc(p.category_name);
-    var h = '<a class="post-item" href="' + esc(safeUrl(p.url)) + '" target="_blank" rel="noopener">';
-    h += favBtnHtml(p);
+    // 收藏按钮是 <button>，必须放在 <a> 之外（button 嵌套在 a 内是非法 HTML）
+    var h = '<div class="post-item-wrap">';
+    h += '<a class="post-item" href="' + esc(safeUrl(p.url)) + '" target="_blank" rel="noopener">';
     h += '<div class="post-item-title">' + highlight(p.title, state.searchQuery);
-    if (p.pinned) h += '<span class="post-item-pin">📌</span>';
+    if (p.pinned) h += '<span class="post-item-pin">置顶</span>';
     h += '</div>';
     h += '<div class="post-item-meta">';
     h += '<span>' + ICONS.eye + fmt(p.views) + '</span>';
     h += '<span>' + ICONS.heart + fmt(p.like_count) + '</span>';
     h += '<span>' + timeAgo(p.created_at) + '</span>';
     h += '</div></a>';
+    h += favBtnHtml(p);
+    h += '</div>';
     return h;
   }
 
   function buildFlatCard(p, i) {
     var c = cc(p.category_name);
     var img = safeUrl(p.image_url);
-    var h = '<a class="flat-card" href="' + esc(safeUrl(p.url)) + '" target="_blank" rel="noopener" style="animation-delay:' + Math.min(i * 0.03, 0.5) + 's">';
-    h += favBtnHtml(p);
+    // 分类色只以 --cat 变量注入，供小圆点消费；卡片表面一律走中性 token
+    var h = '<div class="flat-card-wrap" style="--cat:' + safeColor(c.color) + '">';
+    h += '<a class="flat-card" href="' + esc(safeUrl(p.url)) + '" target="_blank" rel="noopener" style="animation-delay:' + Math.min(i * 0.03, 0.5) + 's">';
     if (img) {
       h += '<div class="flat-card-img-wrap"><img class="flat-card-img" src="' + esc(img) + '" alt="" loading="lazy" data-cat="' + esc(p.category_name) + '"></div>';
     } else {
-      h += '<div class="flat-card-placeholder" style="background:' + c.soft + '">' + c.icon + '</div>';
+      h += '<div class="flat-card-placeholder">' + c.icon + '</div>';
     }
     h += '<div class="flat-card-body">';
-    h += '<span class="flat-card-cat" style="background:' + c.soft + ';color:' + c.color + '">' + esc(p.category_name) + '</span>';
+    h += '<span class="flat-card-cat"><i class="cat-dot"></i>' + esc(p.category_name) + '</span>';
     h += '<div class="flat-card-title">' + highlight(p.title, state.searchQuery) + '</div>';
     if (p.excerpt) h += '<div class="flat-card-excerpt">' + highlight(p.excerpt, state.searchQuery) + '</div>';
     h += '<div class="flat-card-footer">';
@@ -497,6 +548,8 @@
     h += '</div>';
     h += '<span class="flat-card-date">' + timeAgo(p.created_at) + '</span>';
     h += '</div></div></a>';
+    h += favBtnHtml(p);
+    h += '</div>';
     return h;
   }
 
@@ -508,8 +561,9 @@
   // 未实测行用估算值；视口上方行高被修正时补偿 scrollTop，保证滚动无跳变。
   // ──────────────────────────────────────────
   var VS = {
-    EST_ROW_H: 320, // 未实测行的估算高度
+    EST_ROW_H: 340, // 未实测行的估算高度
     GAP: 20,        // 与 styles.css .flat-grid 的 gap 保持一致
+    MIN_COL: 320,   // 与 styles.css .flat-grid 的 minmax 下限保持一致
     BUFFER: 3,      // 视口上下各多渲染的行数
   };
   var virtual = {
@@ -547,11 +601,13 @@
   function vTotalHeight() { return vRowOffset(vTotalRows()); }
 
   // 与 CSS auto-fill minmax(320px,1fr) + gap:20px 等价的列数估算，
-  // 渲染后 vUpdateWindow 内会以浏览器实际轨道数校准
+  // 渲染后 vUpdateWindow 内会以浏览器实际轨道数校准。
+  // 宽度取自网格自身（#content 是 .container 的块级子元素，clientWidth 已扣除容器内边距，
+  // 旧实现再减 48 属于重复扣减，且在 ≤768px 断点下内边距为 16px 也不成立）。
   function vComputeCols() {
-    var content = document.getElementById('content');
-    var w = content.clientWidth - 48; // 减去容器左右内边距
-    return Math.max(1, Math.floor((w + VS.GAP) / (320 + VS.GAP)));
+    var el = virtual.grid || document.getElementById('content');
+    var w = el ? el.clientWidth : 0;
+    return Math.max(1, Math.floor((w + VS.GAP) / (VS.MIN_COL + VS.GAP)));
   }
 
   function vScheduleUpdate() {
@@ -676,7 +732,7 @@
       var c = cc(catName);
       h += '<div class="cat-col" style="animation-delay:' + (ci * 0.06) + 's">';
       h += '<div class="cat-col-header">';
-      h += '<span class="cat-col-dot" style="background:' + c.color + '"></span>';
+      h += '<span class="cat-col-dot" style="--cat:' + safeColor(c.color) + '"></span>';
       h += '<span class="cat-col-name">' + c.icon + ' ' + esc(catName) + '</span>';
       h += '<span class="cat-col-count">' + posts.length + '</span>';
       h += '</div>';
@@ -772,7 +828,7 @@
         posts.forEach(function(p) { catSet[p.category_name] = true; });
         h += '<div class="cal-day-dots">';
         Object.keys(catSet).forEach(function(cn) {
-          h += '<span class="cal-dot" style="background:' + cc(cn).color + '"></span>';
+          h += '<span class="cal-dot" style="--cat:' + safeColor(cc(cn).color) + '"></span>';
         });
         h += '</div>';
         h += '<span class="cal-day-count">' + posts.length + '</span>';
@@ -797,19 +853,25 @@
       if (state.calendarMonth < 0) { state.calendarMonth = 11; state.calendarYear--; }
       state.calendarSelectedDate = null;
       renderPosts();
+      var prev = document.getElementById('cal-prev');
+      if (prev) prev.focus();
     });
     document.getElementById('cal-next').addEventListener('click', function() {
       state.calendarMonth++;
       if (state.calendarMonth > 11) { state.calendarMonth = 0; state.calendarYear++; }
       state.calendarSelectedDate = null;
       renderPosts();
+      var next = document.getElementById('cal-next');
+      if (next) next.focus();
     });
 
     content.querySelectorAll('.cal-day-has-posts').forEach(function(el) {
       el.addEventListener('click', function() {
         var date = this.dataset.date;
+        var saved = captureFocus();
         state.calendarSelectedDate = state.calendarSelectedDate === date ? null : date;
         renderPosts();
+        restoreFocus(saved);
       });
       // 键盘可达性：Enter / Space 触发与点击一致的选择行为
       el.addEventListener('keydown', function(ev) {
@@ -939,11 +1001,21 @@
 
   function showChartsFallback() {
     var charts = document.querySelector('.stats-charts');
-    if (charts) charts.innerHTML = '<div class="charts-fallback">📊 图表组件加载失败，请检查网络后重新打开统计面板重试</div>';
+    if (charts) charts.innerHTML = '<div class="charts-fallback">图表组件加载失败，请检查网络后重新打开统计面板重试</div>';
   }
 
   function drawCharts() {
     if (typeof Chart === 'undefined') { showChartsFallback(); return; }
+
+    // 图表配色必须跟随主题：Chart.js 默认图例/坐标轴色在深色下对比度不足。
+    // 令牌值需为字面 hex/rgb（getPropertyValue 返回原始串，color-mix() 不可用）。
+    var cs = getComputedStyle(document.documentElement);
+    var token = function(name, fallback) { return (cs.getPropertyValue(name) || '').trim() || fallback; };
+    var cBrand = token('--brand', '#4F6EF7');
+    var cText = token('--text-2', '#525866');
+    var cGrid = token('--border', '#E3E5E9');
+    var cSurface = token('--surface', '#FFFFFF');
+    var cBorder = token('--border-strong', '#D0D3D9');
 
     // 分类分布饼图
     var catCtx = document.getElementById('chart-categories');
@@ -954,19 +1026,28 @@
       });
       var labels = Object.keys(catData);
       var data = Object.values(catData);
-      var colors = labels.map(function(l) { return cc(l).color; });
+      var colors = labels.map(function(l) { return safeColor(cc(l).color) || cText; });
 
       if (catCtx._chart) catCtx._chart.destroy();
       catCtx._chart = new Chart(catCtx, {
         type: 'doughnut',
         data: {
           labels: labels,
-          datasets: [{ data: data, backgroundColor: colors, borderWidth: 0 }]
+          datasets: [{
+            data: data,
+            backgroundColor: colors,
+            // 深色下相邻色块会粘连，用表面色描边分隔
+            borderColor: cSurface,
+            borderWidth: 2,
+          }]
         },
         options: {
           responsive: true,
           plugins: {
-            legend: { position: 'bottom', labels: { padding: 12, usePointStyle: true } }
+            legend: {
+              position: 'bottom',
+              labels: { padding: 12, usePointStyle: true, color: cText, boxWidth: 8 }
+            }
           }
         }
       });
@@ -994,7 +1075,7 @@
           datasets: [{
             label: '发帖数',
             data: timeData,
-            backgroundColor: 'rgba(79, 110, 247, 0.6)',
+            backgroundColor: cBrand,
             borderRadius: 4,
           }]
         },
@@ -1002,7 +1083,8 @@
           responsive: true,
           plugins: { legend: { display: false } },
           scales: {
-            y: { beginAtZero: true, ticks: { stepSize: 1 } }
+            x: { ticks: { color: cText }, grid: { display: false }, border: { color: cBorder } },
+            y: { beginAtZero: true, ticks: { stepSize: 1, color: cText }, grid: { color: cGrid }, border: { display: false } }
           }
         }
       });
@@ -1101,6 +1183,7 @@
           break;
         case 'Escape':
           document.getElementById('search-clear').click();
+          setExportMenu(false);
           state.showStats = false;
           renderStats();
           break;
@@ -1127,6 +1210,15 @@
     renderPosts();
     savePrefs();
     saveToURL();
+  }
+
+  // 导出下拉菜单显隐：class 驱动，同步 aria-expanded 供屏幕阅读器感知展开状态
+  function setExportMenu(open) {
+    var dropdown = document.getElementById('export-dropdown');
+    var btn = document.getElementById('export-menu-btn');
+    if (!dropdown || !btn) return;
+    dropdown.classList.toggle('open', open);
+    btn.setAttribute('aria-expanded', String(open));
   }
 
   // ──────────────────────────────────────────
@@ -1159,12 +1251,14 @@
     document.getElementById('cat-list').addEventListener('click', function(e) {
       var btn = e.target.closest('.cat-tab');
       if (!btn) return;
+      var saved = captureFocus();
       state.activeCategory = btn.dataset.cat;
       document.querySelectorAll('.cat-tab').forEach(function(el) { el.classList.remove('active'); });
       btn.classList.add('active');
       updateCatTabs();
       renderPosts();
       saveToURL();
+      restoreFocus(saved);
     });
 
     // 分类栏滚动箭头：点击平滑滚动，滚动时同步箭头显隐
@@ -1177,18 +1271,22 @@
       // 展开/收起按钮：仅重绘标签栏，不影响帖子筛选
       var toggle = e.target.closest('.tag-toggle');
       if (toggle) {
+        var savedToggle = captureFocus();
         state.tagBarExpanded = !state.tagBarExpanded;
         updateTagBar();
+        restoreFocus(savedToggle);
         return;
       }
       var btn = e.target.closest('.tag-chip');
       if (!btn) return;
+      var savedChip = captureFocus();
       var tag = btn.dataset.tag;
       var i = state.activeTags.indexOf(tag);
       if (i === -1) state.activeTags.push(tag); else state.activeTags.splice(i, 1);
       updateTagBar();
       renderPosts();
       saveToURL();
+      restoreFocus(savedChip);
     });
 
     // 收藏按钮（委托至 content 容器，卡片/列表/日历视图通用；阻止冒泡避免触发外层链接跳转）
@@ -1225,23 +1323,25 @@
     document.getElementById('export-csv').addEventListener('click', function() { exportData('csv'); });
     document.getElementById('export-json').addEventListener('click', function() { exportData('json'); });
 
-    // 导出菜单下拉（同步 aria-expanded 供屏幕阅读器感知展开状态）
+    // 导出菜单下拉
     var exportBtn = document.getElementById('export-menu-btn');
     var exportDropdown = document.getElementById('export-dropdown');
     exportBtn.addEventListener('click', function(e) {
       e.stopPropagation();
-      var open = exportDropdown.style.display === 'none';
-      exportDropdown.style.display = open ? 'block' : 'none';
-      exportBtn.setAttribute('aria-expanded', String(open));
+      setExportMenu(!exportDropdown.classList.contains('open'));
     });
-    document.addEventListener('click', function() {
-      exportDropdown.style.display = 'none';
-      exportBtn.setAttribute('aria-expanded', 'false');
-    });
+    document.addEventListener('click', function() { setExportMenu(false); });
     exportDropdown.addEventListener('click', function(e) {
       e.stopPropagation();
-      exportDropdown.style.display = 'none';
-      exportBtn.setAttribute('aria-expanded', 'false');
+      setExportMenu(false);
+    });
+    // Esc 关闭菜单并把焦点交还触发按钮
+    exportDropdown.addEventListener('keydown', function(e) {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setExportMenu(false);
+        exportBtn.focus();
+      }
     });
 
     // 快捷键提示（2s 后显示，8s 后隐藏）
@@ -1260,9 +1360,9 @@
     });
 
     // 滚动效果
-    var header = document.getElementById('site-header');
+    var topbar = document.getElementById('topbar');
     window.addEventListener('scroll', function() {
-      header.classList.toggle('scrolled', window.scrollY > 4);
+      if (topbar) topbar.classList.toggle('scrolled', window.scrollY > 4);
       document.getElementById('back-top').classList.toggle('show', window.scrollY > 300);
       // 虚拟滚动滑窗更新（rAF 节流）
       if (virtual.active) vScheduleUpdate();
@@ -1301,7 +1401,7 @@
     });
 
     document.getElementById('back-top').addEventListener('click', function() {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      smoothScrollTo({ top: 0, behavior: 'smooth' });
     });
 
     // 卡片图片加载失败时替换为分类占位块（error 不冒泡，用捕获阶段委托）
@@ -1313,7 +1413,6 @@
       var cfg = cc(img.dataset.cat || '');
       var ph = document.createElement('div');
       ph.className = 'flat-card-placeholder';
-      ph.style.background = cfg.soft;
       ph.textContent = cfg.icon;
       wrap.replaceWith(ph);
     }, true);
@@ -1402,8 +1501,7 @@
 
   function showError(msg) {
     var content = document.getElementById('content');
-    content.style.opacity = '1';
-    content.innerHTML = '<div class="error-state"><h3>⚠️ 加载失败</h3><p>' + esc(msg) + '</p><p style="margin-top:10px;font-size:0.8rem">请稍后重试，或访问 <a href="https://forum.trae.cn/" target="_blank" rel="noopener">TRAE官方论坛</a></p><button id="retry-btn" class="retry-btn">🔄 重试加载</button></div>';
+    content.innerHTML = '<div class="error-state"><h3>加载失败</h3><p>' + esc(msg) + '</p><p style="margin-top:8px;font-size:var(--fs-sm)">请稍后重试，或访问 <a href="https://forum.trae.cn/" target="_blank" rel="noopener">TRAE 官方论坛</a></p><button id="retry-btn" class="btn retry-btn">重试加载</button></div>';
     var retry = document.getElementById('retry-btn');
     if (retry) retry.addEventListener('click', function() { loadData(); });
   }
@@ -1451,10 +1549,8 @@
   }
 
   function loadData() {
-    var content = document.getElementById('content');
-    content.style.opacity = '0';
-    content.style.transition = 'opacity 0.3s ease';
-
+    // 骨架屏必须在请求期间保持可见：不再把 #content 透明度归零
+    // （旧实现会让骨架屏在首帧就消失，等于没有加载态）
     fetch(CONFIG_PATH)
       .then(function(r) { if (!r.ok) return {}; return r.json(); })
       .then(function(cfg) {
@@ -1487,8 +1583,6 @@
             }
           });
         }
-
-        setTimeout(function() { content.style.opacity = '1'; }, 50);
       })
       .catch(function(e) {
         console.error(e);

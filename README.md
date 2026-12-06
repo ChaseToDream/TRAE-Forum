@@ -128,8 +128,8 @@ python -m http.server 8080
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
-| `color` | string | 分类主色，用于标签和标题 |
-| `soft` | string | 分类浅色，用于背景和徽章 |
+| `color` | string | 分类主色，仅用于小面积点缀（分类圆点、日历色点、图表） |
+| `soft` | string | 分类浅色，仅供爬虫脚本校验，前端不消费（保留字段） |
 | `icon` | string | 分类图标（Emoji） |
 | `visible` | boolean | `false` 则该分类的帖子不会出现 |
 
@@ -215,7 +215,7 @@ TRAE-Forum/
 | 自定义项 | 文件 | 说明 |
 |:---------|:-----|:-----|
 | 排除/显示分类 | `config.json` | 修改 `visible` 字段 |
-| 分类配色和图标 | `config.json` | 修改 `color`、`soft`、`icon` 字段 |
+| 分类配色和图标 | `config.json` | 修改 `color`、`icon` 字段 |
 | 页面主题配色 | `styles.css` | 修改 `:root` 下的 CSS 变量 |
 | 更新频率 | `.github/workflows/update.yml` | 修改 `cron` 表达式 |
 | 并发数/重试/延迟 | `scripts/fetch_posts.py` | 修改 `CONCURRENCY`、`MAX_RETRIES`、`REQUEST_DELAY` |

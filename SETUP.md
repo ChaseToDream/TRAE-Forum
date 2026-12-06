@@ -346,23 +346,27 @@ git push
 
 | 字段 | 说明 | 示例 |
 |:-----|:-----|:-----|
-| `color` | 主色，用于分类标签和标题 | `#0066FF` |
-| `soft` | 浅色，用于背景和徽章 | `#E8F0FE` |
+| `color` | 主色，仅用于小面积点缀（分类圆点、日历色点、图表） | `#0066FF` |
+| `soft` | 浅色，仅供爬虫脚本校验，前端不消费（保留字段） | `#E8F0FE` |
 | `icon` | 分类图标，支持 Emoji | `💡` |
 
 ### 6.3 修改页面主题
 
-编辑 [styles.css](./styles.css) 中 `:root` 下的 CSS 变量：
+编辑 [styles.css](./styles.css) 中 `:root` 下的语义化 CSS 变量（深色主题改 `[data-theme="dark"]`）：
 
 ```css
 :root {
-  --accent: #4F6EF7;        /* 主强调色 */
-  --accent-soft: #EEF1FE;   /* 主强调色浅色 */
-  --bg: #F0F2F8;            /* 页面背景色 */
-  --text-primary: #1E2432;  /* 主文字色 */
-  /* 更多变量见 styles.css */
+  --bg: #F7F8FA;        /* 页面背景色 */
+  --surface: #FFFFFF;   /* 卡片 / 面板 / 顶栏 */
+  --surface-2: #F2F3F5; /* 输入框 / 次级块 */
+  --text-1: #14161A;    /* 主文字色 */
+  --text-2: #525866;    /* 次要文字色 */
+  --brand: #4F6EF7;     /* 唯一强调色：链接 / 焦点环 / 主按钮 */
+  /* 完整令牌表见 styles.css 与 UI_FEATURES.md「设计令牌」章节 */
 }
 ```
+
+> 旧的 `--accent` / `--text-primary` / `--bg-white` 等变量名仍保留为指向语义令牌的别名，不会破坏已有覆盖。
 
 ### 6.4 调整自动更新频率
 
